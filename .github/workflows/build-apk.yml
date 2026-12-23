@@ -1,4 +1,4 @@
-name: Build Search GeckoView + uBlock + LocalStreamGrabber APK
+name: Build Search GeckoView + uBlock + LocalStreamGrabber + Deno APK
 
 on:
   push:
@@ -25,18 +25,14 @@ jobs:
           cache-provider: basic
           validate-wrappers: false
 
-      - name: Unpack Project & Bundle Signed uBlock Origin XPI
+      - name: Unpack Project, Bundle uBlock Origin & Android Deno Runtime
         run: |
           ZIP_FILE=$(ls -t Search*LSG*.zip Search*Gecko*.zip Search*Android*.zip 2>/dev/null | head -n 1)
           if [ -n "$ZIP_FILE" ]; then
             echo "Unpacking $ZIP_FILE"
             rm -rf _build_src && mkdir -p _build_src
             unzip -o "$ZIP_FILE" -d _build_src
-            if [ -f "_build_src/SearchGecko/app/build.gradle.kts" ]; then
-              BUILD_DIR="_build_src/SearchGecko"
-            else
-              BUILD_DIR="_build_src/SearchAndroid"
-            fi
+            BUILD_DIR="_build_src/SearchGecko"
           elif [ -f "SearchGecko/app/build.gradle.kts" ]; then
             BUILD_DIR="SearchGecko"
           elif [ -f "app/build.gradle.kts" ]; then
@@ -49,18 +45,50 @@ jobs:
 
           echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
 
-          # Safety check: ensure extractHost import exists in LocalStreamGrabberHost.kt
-          HOST_KT="$BUILD_DIR/app/src/main/java/com/searchbrowser/android/engine/LocalStreamGrabberHost.kt"
-          if [ -f "$HOST_KT" ] && ! grep -q "import com.searchbrowser.android.model.extractHost" "$HOST_KT"; then
-            sed -i 's/import com.yausername.ffmpeg.FFmpeg/import com.searchbrowser.android.model.extractHost\nimport com.yausername.ffmpeg.FFmpeg/' "$HOST_KT"
-          fi
-
           mkdir -p "$BUILD_DIR/app/src/main/assets/extensions"
-          echo "Downloading latest official signed uBlock Origin XPI..."
           curl -fL --retry 3 \
             -o "$BUILD_DIR/app/src/main/assets/extensions/ublock_origin.xpi" \
             "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi" || \
             echo "Warning: AMO download skipped; app will auto-download uBlock Origin on first launch."
+
+          echo "Fetching Android ARM64 Deno runtime (libdeno.so)..."
+          python3 - "$BUILD_DIR" <<'PYEOF'
+          import json, os, shutil, sys, urllib.request, zipfile
+
+          build_dir = sys.argv[1]
+          api_url = "https://api.github.com/repos/deniscerri/ytdlnis-packages/releases?per_page=30"
+          try:
+              req = urllib.request.Request(api_url, headers={"User-Agent": "SearchAndroid-CI"})
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  releases = json.loads(resp.read().decode("utf-8"))
+              deno_rel = next((r for r in releases if "deno" in str(r.get("tag_name", "")).lower()), None)
+              if not deno_rel:
+                  print("No deno release found; QuickJS (libqjs.so) fallback active.")
+                  sys.exit(0)
+              print("Found Deno release:", deno_rel.get("tag_name"))
+              assets = deno_rel.get("assets") or []
+              arm64_asset = next((a for a in assets if "arm64" in a.get("name", "").lower() and a.get("name", "").endswith(".apk")), None)
+              if not arm64_asset:
+                  arm64_asset = next((a for a in assets if "universal" in a.get("name", "").lower() and a.get("name", "").endswith(".apk")), None)
+              if not arm64_asset:
+                  print("No arm64 Deno APK asset found; QuickJS fallback active.")
+                  sys.exit(0)
+              tmp_apk = "/tmp/deno_pkg.apk"
+              urllib.request.urlretrieve(arm64_asset["browser_download_url"], tmp_apk)
+              with zipfile.ZipFile(tmp_apk, "r") as zf:
+                  for member in zf.namelist():
+                      if member.startswith("lib/arm64-v8a/") and member.endswith(".so"):
+                          fname = os.path.basename(member)
+                          out_dir = os.path.join(build_dir, "app/src/main/jniLibs/arm64-v8a")
+                          os.makedirs(out_dir, exist_ok=True)
+                          target_name = "libdeno.so" if "deno" in fname.lower() else fname
+                          out_path = os.path.join(out_dir, target_name)
+                          with zf.open(member) as src, open(out_path, "wb") as dst:
+                              shutil.copyfileobj(src, dst)
+                          print(f"Bundled {out_path} ({os.path.getsize(out_path) // 1048576} MB)")
+          except Exception as e:
+              print("Warning: Deno fetch failed (QuickJS fallback active):", e)
+          PYEOF
 
       - name: Build Debug APKs (arm64-v8a & armeabi-v7a)
         working-directory: ${{ env.BUILD_DIR }}
@@ -69,5 +97,5 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: Search-GeckoView-uBlock-LSG-APKs
+          name: Search-GeckoView-uBlock-LSG-Deno-v5.2-APKs
           path: "${{ env.BUILD_DIR }}/app/build/outputs/apk/debug/*.apk"
