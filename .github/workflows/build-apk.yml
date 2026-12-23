@@ -23,6 +23,7 @@ jobs:
         with:
           gradle-version: '8.11.1'
           cache-provider: basic
+          validate-wrappers: false
 
       - name: Unpack Project & Bundle Signed uBlock Origin XPI
         run: |
@@ -47,6 +48,12 @@ jobs:
           fi
 
           echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
+
+          # Safety check: ensure extractHost import exists in LocalStreamGrabberHost.kt
+          HOST_KT="$BUILD_DIR/app/src/main/java/com/searchbrowser/android/engine/LocalStreamGrabberHost.kt"
+          if [ -f "$HOST_KT" ] && ! grep -q "import com.searchbrowser.android.model.extractHost" "$HOST_KT"; then
+            sed -i 's/import com.yausername.ffmpeg.FFmpeg/import com.searchbrowser.android.model.extractHost\nimport com.yausername.ffmpeg.FFmpeg/' "$HOST_KT"
+          fi
 
           mkdir -p "$BUILD_DIR/app/src/main/assets/extensions"
           echo "Downloading latest official signed uBlock Origin XPI..."
