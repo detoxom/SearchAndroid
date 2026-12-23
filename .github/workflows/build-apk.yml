@@ -60,7 +60,9 @@ jobs:
 
       - name: Build Debug APKs (arm64-v8a & armeabi-v7a)
         working-directory: ${{ env.BUILD_DIR }}
-        run: gradle :app:assembleDebug
+        run: |
+          sed -i 's/it.metaData.name.contains("uBlock", ignoreCase = true)/it.metaData.name?.contains("uBlock", ignoreCase = true) == true/' app/src/main/java/com/searchbrowser/android/engine/GeckoEngineManager.kt
+          gradle :app:assembleDebug
 
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
