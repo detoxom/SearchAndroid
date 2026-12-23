@@ -25,13 +25,19 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          if [ -f "Search-Android-App.zip" ] && [ ! -f "settings.gradle.kts" ] && [ ! -f "SearchAndroid/settings.gradle.kts" ]; then
-            unzip -o Search-Android-App.zip
-          fi
-          if [ -f "SearchAndroid/settings.gradle.kts" ]; then
+          ZIP_FILE=$(ls Search-Android-App*.zip 2>/dev/null | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            rm -rf _build_src && mkdir -p _build_src
+            unzip -o "$ZIP_FILE" -d _build_src
+            cd _build_src/SearchAndroid
+          elif [ -f "SearchAndroid/app/build.gradle.kts" ]; then
             cd SearchAndroid
+          elif [ ! -f "app/build.gradle.kts" ]; then
+            echo "ERROR: app/build.gradle.kts not found."
+            ls -la
+            exit 1
           fi
-          gradle assembleDebug
+          gradle :app:assembleDebug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
